@@ -129,102 +129,111 @@ async function executeWithPiston(
   code: string,
   stdin: string
 ): Promise<ExecutionResult> {
-  const endpoint =
-    process.env.PISTON_API_URL?.trim() ||
-    "https://emkc.org/api/v2/piston/execute";
-  const cfg = LANGUAGE_CONFIGS[language];
+  // If an explicit Piston endpoint is set, use the original Piston flow.
+  const pistonEndpoint = process.env.PISTON_API_URL?.trim();
+  if (pistonEndpoint) {
+    const cfg = LANGUAGE_CONFIGS[language];
+    const startedAt = performance.now();
+    try {
+      const response = await fetch(pistonEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          language: cfg.pistonLanguage,
+          version: cfg.pistonVersion,
+          files: [{ name: cfg.fileName, content: code }],
+          stdin,
+        }),
+        signal: AbortSignal.timeout(15000),
+        cache: "no-store",
+      });
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+      const payload = (await response.json()) as PistonExecuteResponse;
 
-  const startedAt = performance.now();
+      if (!response.ok) {
+        return {
+          stdout: "",
+          stderr:
+            payload.message ??
+            `Sandbox execution failed with status ${response.status}.`,
+          exitCode: 1,
+          signal: null,
+          runtimeMs: elapsedMs,
+          isCompileError: false,
+        };
+      }
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        language: cfg.pistonLanguage,
-        version: cfg.pistonVersion,
-        files: [{ name: cfg.fileName, content: code }],
-        stdin,
-      }),
-      signal: AbortSignal.timeout(15000),
-      cache: "no-store",
-    });
+      if (
+        payload.compile &&
+        ((payload.compile.code ?? 0) !== 0 || Boolean(payload.compile.signal))
+      ) {
+        return {
+          stdout: payload.compile.stdout ?? "",
+          stderr:
+            payload.compile.stderr ||
+            payload.compile.output ||
+            "Compilation failed.",
+          exitCode: payload.compile.code ?? 1,
+          signal: payload.compile.signal ?? null,
+          runtimeMs: elapsedMs,
+          isCompileError: true,
+        };
+      }
 
-    const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
-    const payload = (await response.json()) as PistonExecuteResponse;
+      if (!payload.run) {
+        return {
+          stdout: "",
+          stderr:
+            payload.message ??
+            "Sandbox returned no execution output for this submission.",
+          exitCode: 1,
+          signal: null,
+          runtimeMs: elapsedMs,
+          isCompileError: false,
+        };
+      }
 
-    if (!response.ok) {
-      return {
-        stdout: "",
-        stderr:
-          payload.message ??
-          `Sandbox execution failed with status ${response.status}.`,
-        exitCode: 1,
-        signal: null,
-        runtimeMs: elapsedMs,
-        isCompileError: false,
-      };
-    }
-
-    if (
-      payload.compile &&
-      ((payload.compile.code ?? 0) !== 0 || Boolean(payload.compile.signal))
-    ) {
-      return {
-        stdout: payload.compile.stdout ?? "",
-        stderr:
-          payload.compile.stderr ||
-          payload.compile.output ||
-          "Compilation failed.",
-        exitCode: payload.compile.code ?? 1,
-        signal: payload.compile.signal ?? null,
-        runtimeMs: elapsedMs,
-        isCompileError: true,
-      };
-    }
-
-    if (!payload.run) {
-      return {
-        stdout: "",
-        stderr:
-          payload.message ??
-          "Sandbox returned no execution output for this submission.",
-        exitCode: 1,
-        signal: null,
-        runtimeMs: elapsedMs,
-        isCompileError: false,
-      };
-    }
-
-    const reportedMs =
-      typeof payload.run.wall_time === "number"
-        ? Math.max(1, Math.round(payload.run.wall_time))
-        : typeof payload.run.cpu_time === "number"
+      const reportedMs =
+        typeof payload.run.wall_time === "number"
+          ? Math.max(1, Math.round(payload.run.wall_time))
+          : typeof payload.run.cpu_time === "number"
           ? Math.max(1, Math.round(payload.run.cpu_time))
           : elapsedMs;
 
-    return {
-      stdout: payload.run.stdout ?? "",
-      stderr: payload.run.stderr ?? "",
-      exitCode: payload.run.code ?? 0,
-      signal: payload.run.signal ?? null,
-      runtimeMs: reportedMs,
-      isCompileError: false,
-    };
-  } catch (err) {
-    const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
-    return {
-      stdout: "",
-      stderr:
-        err instanceof Error
-          ? err.message
-          : "Sandbox execution request timed out or failed.",
-      exitCode: 1,
-      signal: null,
-      runtimeMs: elapsedMs,
-      isCompileError: false,
-    };
+      return {
+        stdout: payload.run.stdout ?? "",
+        stderr: payload.run.stderr ?? "",
+        exitCode: payload.run.code ?? 0,
+        signal: payload.run.signal ?? null,
+        runtimeMs: reportedMs,
+        isCompileError: false,
+      };
+    } catch (err) {
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+      return {
+        stdout: "",
+        stderr:
+          err instanceof Error ? err.message : "Sandbox execution request timed out or failed.",
+        exitCode: 1,
+        signal: null,
+        runtimeMs: elapsedMs,
+        isCompileError: false,
+      };
+    }
   }
+
+  // Default: use Wandbox execution.
+  const { stdout, stderr, exitCode, runtimeMs } = await import("@/lib/wandbox").then(m =>
+    m.runWithWandbox({ language, code, stdin })
+  );
+  return {
+    stdout,
+    stderr,
+    exitCode,
+    signal: null,
+    runtimeMs,
+    isCompileError: false,
+  };
 }
 
 export async function runSampleTests(

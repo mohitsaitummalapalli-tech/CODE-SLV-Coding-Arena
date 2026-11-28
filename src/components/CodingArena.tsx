@@ -9,6 +9,7 @@ import {
   type SampleCaseResult,
 } from "@/app/actions/arena";
 import { logoutAction } from "@/app/actions/auth";
+import { formatProblemMath } from "@/lib/math";
 import LeaderboardModal from "@/components/LeaderboardModal";
 import {
   DEFAULT_STARTER_CPP,
@@ -157,7 +158,7 @@ function StatementRenderer({ markdown }: { markdown: string }) {
           items.push(lines[i].trim().replace(/^[-*]\s+/, ""));
           i += 1;
         }
-        out.push({ type: "list", items });
+        out.push({ type: "list", items: items.map(item => formatProblemMath(item)) });
         continue;
       }
 
@@ -177,7 +178,7 @@ function StatementRenderer({ markdown }: { markdown: string }) {
         paraLines.push(lines[i]);
         i += 1;
       }
-      out.push({ type: "paragraph", text: paraLines.join(" ") });
+      out.push({ type: "paragraph", text: formatProblemMath(paraLines.join(" ")) });
     }
 
     return out;
@@ -218,7 +219,7 @@ function StatementRenderer({ markdown }: { markdown: string }) {
               {block.items.map((item, j) => (
                 <li key={j} className="flex items-start gap-2">
                   <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />
-                  <span>{renderInlineFormatting(item)}</span>
+                  <span>{renderInlineFormatting(formatProblemMath(item))}</span>
                 </li>
               ))}
             </ul>
